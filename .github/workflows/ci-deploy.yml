@@ -152,6 +152,26 @@ jobs:
           target: runtime
           platforms: linux/amd64
           push: false
+          load: true
+          tags: nrg-commerce-api:pr-validation
+      - name: Scan PR API runtime image
+        if: github.event_name == 'pull_request'
+        id: pr-api-image-scan
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # anchore/scan-action v7
+        with:
+          image: nrg-commerce-api:pr-validation
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: false
+          output-format: sarif
+      - name: Upload PR API vulnerability report
+        if: ${{ always() && steps.pr-api-image-scan.outputs.sarif != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4
+        with:
+          name: pr-api-vulnerability-report
+          path: ${{ steps.pr-api-image-scan.outputs.sarif }}
+          if-no-files-found: error
+          retention-days: 14
 
   terraform:
     name: Terraform validation and IaC scan
@@ -299,6 +319,8 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: true
+          target: runtime
+          platforms: linux/amd64
           tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           provenance: true
           sbom: true
@@ -314,13 +336,23 @@ jobs:
             exit 1
           fi
           echo "digest=$image_digest" >> "$GITHUB_OUTPUT"
-      - uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # anchore/scan-action v7
+      - name: Scan API runtime image
+        id: api-image-scan
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # anchore/scan-action v7
         with:
-          {
-            image: '${{ env.IMAGE_NAME }}@${{ steps.resolve.outputs.digest }}',
-            fail-build: true,
-            severity-cutoff: high
-          }
+          image: '${{ env.IMAGE_NAME }}@${{ steps.resolve.outputs.digest }}'
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: false
+          output-format: sarif
+      - name: Upload API vulnerability report
+        if: ${{ always() && steps.api-image-scan.outputs.sarif != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4
+        with:
+          name: production-api-vulnerability-report
+          path: ${{ steps.api-image-scan.outputs.sarif }}
+          if-no-files-found: error
+          retention-days: 14
 
   plan:
     name: Plan production infrastructure

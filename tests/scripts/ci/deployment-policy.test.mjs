@@ -11,6 +11,44 @@ function jobBlock(workflow, name) {
 	return workflow.slice(start, next === -1 ? undefined : start + 4 + next);
 }
 
+test('PR and release images block high vulnerabilities and retain failure reports', async () => {
+	const workflow = await readFile(new URL('.github/workflows/ci-deploy.yml', root), 'utf8');
+	const build = jobBlock(workflow, 'build');
+	const publish = jobBlock(workflow, 'publish-api-image');
+	assert.match(build, /push: false\s+load: true\s+tags: nrg-commerce-api:pr-validation/u);
+	assert.doesNotMatch(build, /docker\/login-action|push: true/u);
+	assert.match(publish, /target: runtime\s+platforms: linux\/amd64/u);
+	assert.match(
+		publish,
+		/image: '\$\{\{ env\.IMAGE_NAME \}\}@\$\{\{ steps\.resolve\.outputs\.digest \}\}'/u
+	);
+	assert.match(publish, /provenance: true\s+sbom: true/u);
+	for (const [block, id, report] of [
+		[build, 'pr-api-image-scan', 'pr-api-vulnerability-report'],
+		[publish, 'api-image-scan', 'production-api-vulnerability-report']
+	]) {
+		assert.match(block, new RegExp(`id: ${id}\\s+uses: anchore/scan-action@`, 'u'));
+		assert.match(
+			block,
+			/fail-build: true\s+severity-cutoff: high\s+only-fixed: false\s+output-format: sarif/u
+		);
+		assert.ok(block.includes(`always() && steps.${id}.outputs.sarif != ''`));
+		assert.ok(block.includes(`path: \${{ steps.${id}.outputs.sarif }}`));
+		assert.ok(block.includes(`name: ${report}`));
+		assert.match(block, /if-no-files-found: error\s+retention-days: 14/u);
+		assert.doesNotMatch(block, /continue-on-error/u);
+	}
+	assert.match(
+		jobBlock(workflow, 'gate'),
+		/needs: \[quality, tests, build, terraform, security\]/u
+	);
+	assert.match(jobBlock(workflow, 'plan'), /needs: \[gate, publish-api-image, bootstrap-status\]/u);
+	assert.match(
+		jobBlock(workflow, 'gate'),
+		/if: [^\n]*needs\.build\.result != 'success'[^\n]*\n\s+run: exit 1/u
+	);
+});
+
 test('all production mutations are behind the aggregate validation gate', async () => {
 	const workflow = await readFile(new URL('.github/workflows/ci-deploy.yml', root), 'utf8');
 	assert.match(workflow, /needs: \[quality, tests, build, terraform, security\]/u);
