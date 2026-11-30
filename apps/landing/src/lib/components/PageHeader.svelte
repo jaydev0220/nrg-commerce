@@ -1,8 +1,11 @@
 <script lang="ts">
-	let { breadcrumb, title } = $props<{
+	let {
+		breadcrumb,
+		title
+	}: {
 		breadcrumb: string;
 		title: string;
-	}>();
+	} = $props();
 </script>
 
 <section class="flex h-50 items-center bg-bg-accent">
