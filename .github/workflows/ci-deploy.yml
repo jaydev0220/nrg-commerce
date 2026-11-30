@@ -523,21 +523,34 @@ jobs:
           revision_suffix="api-${GITHUB_SHA::12}"
           revision_name="${AZURE_CONTAINER_APP_NAME}--${revision_suffix}"
           az containerapp update --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --image "$API_IMAGE" --revision-suffix "$revision_suffix" --output none
+          revision_status='{}'
           for attempt in $(seq 1 30); do
-            revision_status="$(az containerapp revision show --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --revision "$revision_name" --query '{running:properties.runningState,health:properties.healthState}' -o json 2>/dev/null || printf '{}')"
-            revision_state="$(jq -r '.running // empty' <<<"$revision_status")"
-            revision_health="$(jq -r '.health // empty' <<<"$revision_status")"
-            if [[ "$revision_health" == Healthy && ( "$revision_state" == Running || "$revision_state" == ScaledToZero ) ]]; then
+            revision_state=Unknown
+            revision_health=Unknown
+            if queried_status="$(az containerapp revision show --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --revision "$revision_name" --query '{running:properties.runningState,health:properties.healthState}' -o json 2>/dev/null)" && jq -e 'type == "object"' <<<"$queried_status" >/dev/null 2>&1; then
+              revision_status="$(jq -c '{running,health}' <<<"$queried_status")"
+              revision_state="$(jq -r '.running // "Unknown"' <<<"$revision_status")"
+              revision_health="$(jq -r '.health // "Unknown"' <<<"$revision_status")"
+            else
+              echo "Revision status query failed; retrying." >&2
+            fi
+            echo "attempt=$attempt/30 revision=$revision_name health=$revision_health running=$revision_state"
+            if [[ "$revision_health" == Healthy && ( "$revision_state" == Running || "$revision_state" == RunningAtMaxScale ) ]]; then
               break
             fi
             if [[ "$attempt" -eq 30 ]]; then
-              echo "API revision did not become healthy: $revision_status" >&2
+              echo "API revision did not become healthy: revision=$revision_name last_status=$revision_status" >&2
+              az containerapp revision show --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --revision "$revision_name" --query '{running:properties.runningState,health:properties.healthState,provisioning:properties.provisioningState,replicas:properties.replicas}' -o json 2>/dev/null || true
               exit 1
             fi
             sleep 10
           done
           az containerapp ingress traffic set --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --revision-weight "${revision_name}=100" --output none
-          az containerapp revision list --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --query "[?properties.trafficWeight==\`100\`].name" -o tsv
+          routed_revision="$(az containerapp revision list --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --query "[?properties.trafficWeight==\`100\`].name" -o tsv)"
+          if [[ "$routed_revision" != "$revision_name" ]]; then
+            echo "API traffic verification failed: expected=$revision_name actual=$routed_revision" >&2
+            exit 1
+          fi
         env:
           AZURE_CONTAINER_APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}

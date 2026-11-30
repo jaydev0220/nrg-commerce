@@ -22,10 +22,18 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.AZ_LOG, JSON.stringify(args) + '\\n');
 const operation = args.slice(0, 3).join(' ');
 if (operation === process.env.FAIL_OPERATION) process.exit(1);
-if (operation === 'containerapp revision list') console.log(process.env.REVISIONS);
+if (operation === 'containerapp revision list') console.log(process.env.REVISIONS ?? process.env.TRAFFIC_TARGET ?? 'current');
 if (operation === 'containerapp revision show') {
   const calls = fs.readFileSync(process.env.AZ_LOG, 'utf8');
   const count = calls.split('\\n').filter(line => line.includes('"show"')).length;
+  if (process.env.STATUS_SEQUENCE) {
+    const sequence = JSON.parse(process.env.STATUS_SEQUENCE);
+    const status = sequence[Math.min(count - 1, sequence.length - 1)];
+    if (status === 'error') process.exit(1);
+    if (status === 'malformed') { console.log('invalid json'); process.exit(0); }
+    console.log(JSON.stringify(status));
+    process.exit(0);
+  }
   console.log(count <= Number(process.env.UNHEALTHY_ATTEMPTS || 0)
     ? JSON.stringify({ running: 'Activating', health: 'Unhealthy' })
     : JSON.stringify({ running: 'Running', health: 'Healthy' }));
@@ -42,6 +50,8 @@ if (operation === 'containerapp revision show') {
 			AZURE_CONTAINER_APP_NAME: 'api',
 			AZURE_RESOURCE_GROUP: 'production',
 			API_REVISION: 'current',
+			API_IMAGE: 'ghcr.io/example/api@sha256:' + 'a'.repeat(64),
+			GITHUB_SHA: 'abcdef1234567890',
 			...environment
 		},
 		encoding: 'utf8',
@@ -123,11 +133,12 @@ test('rollback activates an inactive revision and waits for health before routin
 			'containerapp revision activate',
 			'containerapp revision show',
 			'containerapp revision show',
-			'containerapp ingress traffic'
+			'containerapp ingress traffic',
+			'containerapp revision list'
 		]
 	);
-	assert.ok(result.calls.at(-1).includes('current=100'));
-	assert.ok(result.calls.at(-1).includes('--revision-weight'));
+	assert.ok(result.calls.at(-2).includes('current=100'));
+	assert.ok(result.calls.at(-2).includes('--revision-weight'));
 
 	const failed = await runShell(t, ['-c', script], { UNHEALTHY_ATTEMPTS: '30' });
 	assert.notEqual(failed.status, 0);
@@ -138,6 +149,82 @@ test('rollback activates an inactive revision and waits for health before routin
 	assert.notEqual(activationFailed.status, 0);
 	assert.equal(activationFailed.calls.length, 1);
 });
+
+for (const mode of ['deployment', 'rollback']) {
+	test(`${mode} waits for a healthy running revision and verifies traffic`, async (t) => {
+		const rollback = mode === 'rollback';
+		const workflow = await readFile(
+			new URL(`.github/workflows/${rollback ? 'rollback-production' : 'ci-deploy'}.yml`, root),
+			'utf8'
+		);
+		const block = rollback ? workflow : workflow.slice(workflow.indexOf('  deploy-api:'));
+		const match = block.match(/run: \|\n([\s\S]*?)        env:/u);
+		assert.ok(match);
+		const script = match[1].replace(/^          /gmu, '');
+		const target = rollback ? 'current' : 'api--api-abcdef123456';
+		const healthy = { running: 'RunningAtMaxScale', health: 'Healthy' };
+		for (const sequence of [
+			[{ running: 'Running', health: 'Healthy' }],
+			[healthy],
+			[{ running: 'Processing', health: 'Healthy' }, healthy],
+			['error', healthy],
+			['malformed', healthy],
+			[{}, healthy]
+		]) {
+			const result = await runShell(t, ['-c', script], {
+				STATUS_SEQUENCE: JSON.stringify(sequence),
+				TRAFFIC_TARGET: target
+			});
+			assert.equal(result.status, 0, result.stderr);
+			const trafficIndex = result.calls.findIndex((args) => args[1] === 'ingress');
+			assert.ok(trafficIndex > 0);
+			assert.ok(result.calls[trafficIndex].includes(`${target}=100`));
+			assert.equal(
+				result.calls.slice(0, trafficIndex).filter((args) => args[2] === 'show').length,
+				sequence.length
+			);
+			assert.match(result.stdout, /attempt=1\/30 revision=/u);
+		}
+		for (const status of [
+			{ running: 'ScaledToZero', health: 'Healthy' },
+			{ running: 'Failed', health: 'Healthy' },
+			{ running: 'Degraded', health: 'Healthy' },
+			{ running: 'Running', health: 'Unhealthy' },
+			{ running: 'RunningAtMaxScale', health: 'Unhealthy' },
+			{},
+			'error',
+			'malformed'
+		]) {
+			const result = await runShell(t, ['-c', script], {
+				STATUS_SEQUENCE: JSON.stringify([status])
+			});
+			assert.equal(result.status, 1, result.stderr);
+			assert.ok(result.calls.every((args) => args[1] !== 'ingress'));
+			assert.match(result.stdout, /attempt=30\/30/u);
+			assert.match(result.stderr, /last_status=/u);
+			assert.equal(result.calls.filter((args) => args[2] === 'show').length, 31);
+		}
+		const stale = await runShell(t, ['-c', script], {
+			STATUS_SEQUENCE: JSON.stringify([{ running: 'Processing', health: 'Healthy' }, 'error'])
+		});
+		assert.match(stale.stderr, /last_status=\{"running":"Processing","health":"Healthy"\}/u);
+		for (const traffic of ['old', '', `${target}\nold`]) {
+			const result = await runShell(t, ['-c', script], {
+				STATUS_SEQUENCE: JSON.stringify([healthy]),
+				TRAFFIC_TARGET: traffic
+			});
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /traffic verification failed/u);
+		}
+		for (const operation of ['containerapp ingress traffic', 'containerapp revision list']) {
+			const result = await runShell(t, ['-c', script], {
+				STATUS_SEQUENCE: JSON.stringify([healthy]),
+				FAIL_OPERATION: operation
+			});
+			assert.equal(result.status, 1);
+		}
+	});
+}
 
 test('cleanup runs only after successful release and rollback work', async () => {
 	const release = await readFile(new URL('.github/workflows/ci-deploy.yml', root), 'utf8');
