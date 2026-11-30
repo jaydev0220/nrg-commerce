@@ -183,7 +183,7 @@ test('B2B contact links preselect enterprise guidance and expose the privacy not
 	await expect(page.getByText('We aim to respond within two business days.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Read the privacy notice' })).toHaveAttribute(
 		'href',
-		'/en/privacy'
+		'/en/privacy/'
 	);
 	await expect(page.getByText(/dimensions or specification, quantity, destination/)).toBeVisible();
 });
