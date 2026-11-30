@@ -85,6 +85,14 @@ project-root/
 
 - **Testing:** Node.js built-in test runner
 
+## Principles
+
+- Keep it simple, stupid.
+- Don't repeat yourself.
+- You aren't gonna need it.
+- Run verifications after tasks.
+- Never create or modify documentations without explicit prompt.
+
 ## Verifications
 
 If you are on a task that changes code, you must run the following commands to ensure code quality:
@@ -108,11 +116,3 @@ pnpm test
 pnpm test:coverage
 pnpm test:e2e
 ```
-
-## Documentation Policy
-
-- Keep documentation intentional, minimal, and directly useful.
-- Do not create unnecessary documentation, summaries, implementation notes, reports, changelogs, migration notes, or task-completion files.
-- Do not create documentation merely to record or explain work performed during a task.
-- Treat existing code, tests, types, schemas, configuration, and version control history as the primary sources of implementation detail.
-- Create new documentation only when the user explicitly requests documentation as part of the task.
