@@ -61,6 +61,7 @@ jobs:
           backup_key=${BACKUP_KEY:-}
           if [[ -z "$backup_key" ]]; then
             backup_key=$(aws s3api list-objects-v2 \
+              --region auto \
               --bucket "$BACKUP_BUCKET" \
               --prefix database/ \
               --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
@@ -84,7 +85,7 @@ jobs:
           done
           test -n "$connection_uri"
           connection_uri=$(node -e 'const url = new URL(process.argv[1]); url.searchParams.set("sslmode", "verify-full"); process.stdout.write(url.toString())' "$connection_uri")
-          aws s3 cp "s3://$BACKUP_BUCKET/$backup_key" "$tmp/backup.age" --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp "s3://$BACKUP_BUCKET/$backup_key" "$tmp/backup.age" --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" --region auto
           age --decrypt --identity <(printf '%s' "$BACKUP_AGE_IDENTITY") --output "$tmp/database.dump" "$tmp/backup.age"
           docker run --rm --network host --env PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt --volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro --volume "$tmp:/restore:ro" "$POSTGRES_IMAGE" \
             pg_restore --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges --dbname "$connection_uri" /restore/database.dump

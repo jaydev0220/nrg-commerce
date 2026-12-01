@@ -39,7 +39,7 @@ jobs:
           docker run --rm --network host --env PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt --volume /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro "$POSTGRES_IMAGE" \
             pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL" > "$tmp/database.dump"
           age --encrypt --recipient "$AGE_RECIPIENT" --output "$tmp/database.dump.age" "$tmp/database.dump"
-          aws s3 cp "$tmp/database.dump.age" "s3://$BACKUP_BUCKET/database/$(date -u +%Y/%m/%d)/${GITHUB_RUN_ID}.dump.age" --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp "$tmp/database.dump.age" "s3://$BACKUP_BUCKET/database/$(date -u +%Y/%m/%d)/${GITHUB_RUN_ID}.dump.age" --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" --region auto
         env:
           AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
           BACKUP_BUCKET: nrg-commerce-database-backups
